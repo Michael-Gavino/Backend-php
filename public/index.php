@@ -68,6 +68,7 @@ use App\Infrastructure\Adapter\In\Http\Middleware\CorsMiddleware;
 use App\Infrastructure\Adapter\In\Http\Middleware\JwtAuthMiddleware;
 use App\Infrastructure\Adapter\In\Http\Middleware\MustChangePasswordMiddleware;
 use App\Infrastructure\Adapter\In\Http\Middleware\RateLimitMiddleware;
+use App\Infrastructure\Adapter\In\Http\Middleware\RecaptchaMiddleware;
 use App\Infrastructure\Adapter\In\Http\Middleware\RoleMiddleware;
 use App\Infrastructure\Adapter\In\Http\Middleware\WarmUpServicesMiddleware;
 use App\Infrastructure\Adapter\Out\Notification\SmtpUserCredentialsMailer;
@@ -76,6 +77,7 @@ use App\Infrastructure\Adapter\Out\Geocoding\PhotonGeocodingGateway;
 use App\Infrastructure\Adapter\Out\Http\StreamHttpTransport;
 use App\Infrastructure\Adapter\Out\Persistence\MySQL\MySqlPackageQueryRepository;
 use App\Infrastructure\Adapter\Out\Persistence\MySQL\MySqlBatchDispatchRepository;
+use App\Infrastructure\Adapter\Out\Persistence\MySQL\MySqlDispatchRecipientRepository;
 use App\Infrastructure\Adapter\Out\Persistence\MySQL\MySqlDashboardReadRepository;
 use App\Infrastructure\Adapter\Out\Persistence\MySQL\MySqlBatchReadRepository;
 use App\Infrastructure\Adapter\Out\Persistence\MySQL\MySqlBatchRouteRepository;
@@ -141,6 +143,9 @@ $captchaVerifier = $recaptchaEnabled
         expectedHostname: $recaptchaHostname === '' ? null : $recaptchaHostname,
     )
     : null;
+
+    // El mismo verificador protege la recuperacion de contrasena y el rastreo publico.
+$recaptchaMiddleware = $captchaVerifier === null ? null : new RecaptchaMiddleware($captchaVerifier);
 
 $loginAction = new LoginAction(
     new LoginService($userRepository, $tokenService, $catalogRepository, $captchaVerifier),
@@ -234,6 +239,7 @@ $registerAuthRoutes(
     $warmUpMiddleware,
     $googleLoginAction,
     $loginRateLimitMiddleware,
+    $recaptchaMiddleware,
 );
 
 $registerUserRoutes = require __DIR__ . '/../src/Infrastructure/Adapter/In/Http/Route/UserRoutes.php';
@@ -338,6 +344,9 @@ $dispatchBatchAction = new DispatchBatchAction(new DispatchBatchService(
         $_ENV['ROUTE_API_KEY'] ?? $_ENV['ASSIGNMENT_API_KEY'] ?? '',
         (float) ($_ENV['ROUTE_TIMEOUT_SECONDS'] ?? $_ENV['ASSIGNMENT_TIMEOUT_SECONDS'] ?? 3),
     ),
+    // Epica 4: aviso por correo con el codigo de seguimiento al despachar.
+    new MySqlDispatchRecipientRepository(Capsule::connection()),
+    $mailer,
 ));
 $registerBatchRoutes = require __DIR__ . '/../src/Infrastructure/Adapter/In/Http/Route/BatchRoutes.php';
 $registerBatchRoutes(
@@ -394,6 +403,7 @@ $registerTrackingRoutes(
         ),
         'tracking',
     ),
+    $recaptchaMiddleware,
 );
 
 // Cotizacion publica (cliente sin sesion): la sede de origen llega en el cuerpo y hay limite por IP.
